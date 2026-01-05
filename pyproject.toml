@@ -1,0 +1,18 @@
+[project]
+name = "mini-tailor"
+version = "0.0.0"
+description = "Teaching-oriented minimal LLM inference experiment: paged KV cache + prefix cache + KV-bounded scheduler."
+readme = "README.md"
+requires-python = ">=3.10"
+
+# Keep dependencies minimal and explicit.
+# Note: the FlashAttention KV-cache kernel is expected to be provided by sgl-kernel
+# in your environment (see README for details).
+dependencies = [
+  "torch",
+  "transformers",
+  "safetensors",
+]
+
+[tool.uv]
+# uv will read dependencies from [project].

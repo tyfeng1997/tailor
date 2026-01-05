@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Environments
+.venv/
+venv/
+
+# Editors
+.vscode/
+
+# OS
+.DS_Store
+
+# Large model artifacts / local paths
+huggingface/
+*.safetensors
+.venv
