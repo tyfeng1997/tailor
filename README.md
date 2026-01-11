@@ -147,3 +147,20 @@ This experiment avoids that by computing only **per-sequence last-token logits**
 - No chunked prefill, no speculative decoding, no TP/PP
 - Sampling is intentionally simple (argmax by default)
 
+---
+
+## Acknowledgements & Notes
+
+This repo is already very close to a “mini engine” prototype. Huge thanks to two excellent open-source projects:
+
+- nano-vllm: https://github.com/GeeeekExplorer/nano-vllm
+- mini-sglang: https://github.com/sgl-project/mini-sglang
+
+I learned a lot from them—for example, how to build attention metadata (e.g., page tables, cu_seqlens, etc.), and how to plug those metadata into KV-cache kernels such as `flash_attn_with_kvcache` provided by `sgl_kernel`.
+
+Also, to be clear: this project is not a full copy of either repo. I built it iteratively by trying to understand the concepts first, then re-implementing small, runnable examples, gradually expanding the system with the help of GPT-5.2. For instance, the current scheduler policy is intentionally a simple implementation aimed at teaching/experimentation.
+
+In that sense, this project is basically my learning notes—compressing what I learned about paged-KV, prefix cache, and KV-capacity-bounded scheduling into a small but runnable codebase.
+
+Performance note: with 80,000 blocks allocated, the throughput reaches **1990 tokens/s** on Llama3.2 1B (laptop RTX 4070). Screenshot: [image.jpg](image.jpg).
+
