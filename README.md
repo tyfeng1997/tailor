@@ -21,18 +21,16 @@ The core code lives in:
 
 - Linux + NVIDIA GPU
 - CUDA-enabled PyTorch
-- `transformers` + `safetensors`
+- `transformers` + `safetensors` + `sgl_kernel`
 - A FlashAttention KV-cache kernel:
   - This experiment expects `sgl_kernel.flash_attn.flash_attn_with_kvcache` to be available.
 
 Model files:
 
-- By default, [experiments/llama3_2.py](experiments/llama3_2.py) expects:
 - By default, [llama3_2.py](llama3_2.py) expects:
   - `~/huggingface/Llama-3.2-1B-Instruct/model.safetensors`
   - `~/huggingface/Llama-3.2-1B-Instruct/` (tokenizer dir)
 
-Adjust those paths in the `__main__` block if your layout differs.
 
 ---
 
@@ -42,6 +40,11 @@ Adjust those paths in the `__main__` block if your layout differs.
 uv venv --python=3.12
 source .venv/bin/activate
 uv pip install -e .
+```
+or
+
+```bash
+uv sync
 ```
 
 ---
@@ -82,7 +85,7 @@ uv run python llama3_2.py --mode bench \
 
 - Each token position maps to exactly one **block id**.
 - `Sequence.block_ids[pos]` is the physical location used by the kernel.
-- The KV cache buffers are shaped like:
+- The KV cache buffers are shaped like (per layer):
   - `k_cache, v_cache: (num_blocks, 1, nheads_k, head_dim)`
 
 ### 2) Prefix cache (radix/trie)
@@ -91,7 +94,7 @@ uv run python llama3_2.py --mode bench \
 - `Sequence.allocate_for_prefill()` increments reference counts for reused blocks.
 - `RadixCache.insert()` increments reference counts only for **newly created** trie nodes.
 
-The reference counting rules are implemented in [experiments/paged_kv/block_manager.py](experiments/paged_kv/block_manager.py).
+The reference counting rules are implemented in [paged_kv/block_manager.py](paged_kv/block_manager.py).
 
 Runnable validations live in [tests/](tests/):
 
@@ -120,7 +123,7 @@ Admission control uses a reservation to prevent out-of-blocks mid-flight:
 
 ### 4) Worker loop: prefill → decode, continue-batching
 
-The loop in [llama3_2.py](llama3_2.py) repeatedly:
+The loop in [runner/loop.py](runner/loop.py) repeatedly:
 
 1. Admits new requests (`try_admit`, non-FIFO strategy)
 2. Runs **prefill** on a batch
