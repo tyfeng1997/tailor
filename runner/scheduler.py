@@ -4,7 +4,7 @@ from typing import List, Optional
 
 import torch
 
-from .block_manager import BlockManager, Sequence
+from paged_kv.block_manager import BlockManager, Sequence
 
 
 class Scheduler:

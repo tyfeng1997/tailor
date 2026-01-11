@@ -1,7 +1,7 @@
 from typing import Iterable, List, Optional ,Dict
-from .block_manager import BlockManager, Sequence, PagedKVCache
+from paged_kv.block_manager import BlockManager, Sequence, PagedKVCache
 from .scheduler import Scheduler
-from .meta_builder import PagedAttentionMetaBuilder
+from paged_kv.meta_builder import PagedAttentionMetaBuilder
 import torch
 class RadixTreeNode:
     def __init__(self, block_id: int):
@@ -161,7 +161,7 @@ class ModelRunner:
 
         if model_cls is None:
             try:
-                from experiments.llama3_2 import Llama3Model
+                from llama3_2 import Llama3Model
                 model_cls = Llama3Model
             except Exception:
                 raise RuntimeError("model_cls required")
@@ -172,7 +172,7 @@ class ModelRunner:
             load_weights_fn(model, config, weights)
         else:
             try:
-                from experiments.llama3_2 import load_weights_into_llama
+                from llama3_2 import load_weights_into_llama
                 load_weights_into_llama(model, config, weights)
             except Exception:
                 raise RuntimeError("load_weights_fn required")

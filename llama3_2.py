@@ -255,226 +255,6 @@ class Llama3Model(nn.Module):
         logits = self.out_head(h.to(self.cfg["dtype"]))
         return logits
     
-
-
-
-
-
-
-def assign(left, right, tensor_name="unknown"):
-    if left.shape != right.shape:
-        raise ValueError(f"Shape mismatch in tensor '{tensor_name}'. Left: {left.shape}, Right: {right.shape}")
-    
-    with torch.no_grad():
-        if isinstance(right, torch.Tensor):
-            left.copy_(right)
-        else:
-            left.copy_(torch.as_tensor(right, dtype=left.dtype, device=left.device))
-
-    return left 
-
-
-def load_weights_into_llama(model, param_config, params):
-    model.tok_emb.weight = assign(model.tok_emb.weight, params["model.embed_tokens.weight"], "model.embed_tokens.weight")
-
-    for l in range(param_config["n_layers"]):
-
-        # Load attention weights
-        model.trf_blocks[l].att.W_query.weight = assign(
-            model.trf_blocks[l].att.W_query.weight,
-            params[f"model.layers.{l}.self_attn.q_proj.weight"],
-            f"model.layers.{l}.self_attn.q_proj.weight"
-        )
-        model.trf_blocks[l].att.W_key.weight = assign(
-            model.trf_blocks[l].att.W_key.weight,
-            params[f"model.layers.{l}.self_attn.k_proj.weight"],
-            f"model.layers.{l}.self_attn.k_proj.weight"
-        )
-        model.trf_blocks[l].att.W_value.weight = assign(
-            model.trf_blocks[l].att.W_value.weight,
-            params[f"model.layers.{l}.self_attn.v_proj.weight"],
-            f"model.layers.{l}.self_attn.v_proj.weight"
-        )
-        model.trf_blocks[l].att.out_proj.weight = assign(
-            model.trf_blocks[l].att.out_proj.weight,
-            params[f"model.layers.{l}.self_attn.o_proj.weight"],
-            f"model.layers.{l}.self_attn.o_proj.weight"
-        )
-        model.trf_blocks[l].norm1.weight = assign(
-            model.trf_blocks[l].norm1.weight,
-            params[f"model.layers.{l}.input_layernorm.weight"],
-            f"model.layers.{l}.input_layernorm.weight"
-        )
-
-        # Load FeedForward weights
-        model.trf_blocks[l].ff.fc1.weight = assign(
-            model.trf_blocks[l].ff.fc1.weight,
-            params[f"model.layers.{l}.mlp.gate_proj.weight"],
-            f"model.layers.{l}.mlp.gate_proj.weight"
-        )
-        model.trf_blocks[l].ff.fc2.weight = assign(
-            model.trf_blocks[l].ff.fc2.weight,
-            params[f"model.layers.{l}.mlp.up_proj.weight"],
-            f"model.layers.{l}.mlp.up_proj.weight"
-        )
-        model.trf_blocks[l].ff.fc3.weight = assign(
-            model.trf_blocks[l].ff.fc3.weight,
-            params[f"model.layers.{l}.mlp.down_proj.weight"],
-            f"model.layers.{l}.mlp.down_proj.weight"
-        )
-        model.trf_blocks[l].norm2.weight = assign(
-            model.trf_blocks[l].norm2.weight,
-            params[f"model.layers.{l}.post_attention_layernorm.weight"],
-            f"model.layers.{l}.post_attention_layernorm.weight"
-        )
-
-    # Load output layer weights
-    model.final_norm.weight = assign(model.final_norm.weight, params["model.norm.weight"], "model.norm.weight")
-
-    if "lm_head.weight" in params.keys():
-        model.out_head.weight = assign(model.out_head.weight, params["lm_head.weight"], "lm_head.weight")
-    else:
-        model.out_head.weight = model.tok_emb.weight
-        print("Model uses weight tying.")
-        
-
-# from safetensors.torch import load_file
-# combined_weights = load_file("./Llama3.2-1B/model.safetensors")
-# load_weights_into_llama(model, LLAMA32_CONFIG, combined_weights)
-# model.to(device)
-# del combined_weights  # free up memory
-
-
-
-def text_to_token_ids(text, tokenizer):
-    encoded = tokenizer.encode(text)
-    encoded_tensor = torch.tensor(encoded).unsqueeze(0)  # add batch dimension
-    return encoded_tensor
-
-
-def token_ids_to_text(token_ids, tokenizer):
-    flat = token_ids.squeeze(0)  # remove batch dimension
-    return tokenizer.decode(flat.tolist())
-
-
-def generate(model, idx, max_new_tokens, context_size, temperature=0.0, top_k=None, eos_id=None):
-
-    # For-loop is the same as before: Get logits, and only focus on last time step
-    for _ in range(max_new_tokens):
-        idx_cond = idx[:, -context_size:]
-        with torch.no_grad():
-            logits = model(idx_cond)
-        logits = logits[:, -1, :]
-
-        # New: Filter logits with top_k sampling
-        if top_k is not None:
-            # Keep only top_k values
-            top_logits, _ = torch.topk(logits, top_k)
-            min_val = top_logits[:, -1]
-            logits = torch.where(logits < min_val, torch.tensor(float('-inf')).to(logits.device), logits)
-
-        # New: Apply temperature scaling
-        if temperature > 0.0:
-            logits = logits / temperature
-
-            # New (not in book): numerical stability tip to get equivalent results on mps device
-            # subtract rowwise max before softmax
-            logits = logits - logits.max(dim=-1, keepdim=True).values
-            
-            # Apply softmax to get probabilities
-            probs = torch.softmax(logits, dim=-1)  # (batch_size, context_len)
-
-            # Sample from the distribution
-            idx_next = torch.multinomial(probs, num_samples=1)  # (batch_size, 1)
-
-        # Otherwise same as before: get idx of the vocab entry with the highest logits value
-        else:
-            idx_next = torch.argmax(logits, dim=-1, keepdim=True)  # (batch_size, 1)
-
-        if idx_next == eos_id:  # Stop generating early if end-of-sequence token is encountered and eos_id is specified
-            break
-
-        # Same as before: append sampled index to the running sequence
-        idx = torch.cat((idx, idx_next), dim=1)  # (batch_size, num_tokens+1)
-
-    return idx
-
-
-def sample_next_tokens_from_logits(seqs, meta, logits, tokenizer, *, temperature: float = 0.0, top_k=None, top_p=None):
-    """Pick next tokens for each sequence from flattened logits.
-
-    Returns `list[int]`.
-    - If `temperature == 0`, use deterministic argmax (after top_k/top_p filtering).
-    - If `temperature > 0`, apply temperature scaling, then top_k/top_p filtering,
-      and finally sample from softmax.
-    """
-    cu = meta.cu_seqlens_q.cpu().tolist()
-    next_tokens = []
-    device = logits.device
-    dtype = logits.dtype
-    for i, _ in enumerate(seqs):
-        start, end = cu[i], cu[i + 1]
-        logits_i = logits[start:end]
-        # Use the last timestep logits for this sequence.
-        logits_vec = logits_i[-1]
-
-        # 1) Numerical stability: shift by max
-        logits_shift = logits_vec - logits_vec.max()
-
-        # 2) Top-K filtering
-        if top_k is not None:
-            k = int(top_k)
-            if k <= 0:
-                pass
-            else:
-                k = min(k, logits_shift.numel())
-                topk_vals, _ = torch.topk(logits_shift, k)
-                min_val = topk_vals[-1]
-                neg_inf = torch.tensor(float('-inf'), device=device, dtype=dtype)
-                logits_shift = torch.where(logits_shift < min_val, neg_inf, logits_shift)
-
-        # 3) Top-P (nucleus) filtering
-        if top_p is not None:
-            p = float(top_p)
-            if 0.0 < p < 1.0:
-                # Sort logits and keep the smallest prefix whose cumulative prob exceeds p.
-                sorted_logits, sorted_idx = torch.sort(logits_shift, descending=True)
-                probs_sorted = torch.softmax(sorted_logits, dim=0)
-                cum_probs = probs_sorted.cumsum(dim=0)
-                # First index where cumulative prob > p
-                exceed = torch.nonzero(cum_probs > p, as_tuple=False)
-                if exceed.numel() == 0:
-                    keep_n = probs_sorted.numel()
-                else:
-                    keep_n = int(exceed[0].item()) + 1
-                if keep_n < probs_sorted.numel():
-                    cutoff_idx = sorted_idx[keep_n:]
-                    neg_inf = torch.tensor(float('-inf'), device=device, dtype=dtype)
-                    logits_shift[cutoff_idx] = neg_inf
-
-        # 4) Argmax or sampling
-        if temperature == 0.0:
-            # Deterministic choice (after filtering)
-            next_id = int(torch.argmax(logits_shift).item())
-        else:
-            # Temperature scaling + multinomial sampling
-            scaled = logits_shift / float(temperature)
-            # Guard against all -inf => softmax NaN
-            if not torch.isfinite(scaled).any():
-                next_id = int(torch.argmax(logits_shift).item())
-            else:
-                probs = torch.softmax(scaled, dim=-1)
-                # Fallback to argmax on numerical issues
-                if torch.isnan(probs).any() or probs.sum() <= 0.0:
-                    next_id = int(torch.argmax(logits_shift).item())
-                else:
-                    next_id = int(torch.multinomial(probs, num_samples=1).item())
-
-        next_tokens.append(next_id)
-
-    return next_tokens
-
-
 def sample_next_tokens_from_batch_logits(logits, *, temperature: float = 0.0, top_k=None, top_p=None):
     """Sample next tokens from per-sequence logits of shape (B, vocab).
 
@@ -606,69 +386,6 @@ def run_scheduler_loop(bm, scheduler, model, meta_builder, tokenizer,
 
     finished_logged = 0
 
-    def _maybe_log_finished(seq, why: str):
-        nonlocal finished_logged
-        prompt_len = int(getattr(seq, "prompt_len", 0))
-        token_ids = list(getattr(seq, "token_ids", []))
-        gen_ids = token_ids[prompt_len:]
-        gen_len = len(gen_ids)
-
-        # Verification: in benchmark mode (stop_on_eos=False) we expect to generate exactly max_new_tokens.
-        if (not stop_on_eos) and verify_max_new_tokens:
-            expected = getattr(seq, "max_new_tokens", None)
-            if expected is None:
-                max_len = getattr(seq, "max_len", None)
-                if max_len is not None:
-                    expected = int(max_len) - prompt_len
-            if expected is not None:
-                expected = int(expected)
-                if gen_len != expected:
-                    msg = (
-                        f"[verify] uid={getattr(seq, 'uid', '?')} expected_gen={expected} actual_gen={gen_len} "
-                        f"prompt_len={prompt_len} total_len={len(token_ids)} why={why}"
-                    )
-                    if logger is not None:
-                        logger.warning(msg)
-                    else:
-                        print(msg)
-                    if verify_raise:
-                        raise AssertionError(msg)
-
-        # Optional detailed printing (bounded) for a few finished sequences.
-        if log_finished <= 0 or finished_logged >= int(log_finished):
-            return
-
-        finished_logged += 1
-
-        if logger is None:
-            return
-
-        logger.info(
-            f"[finish] uid={getattr(seq, 'uid', '?')} why={why} "
-            f"prompt_len={prompt_len} gen_len={gen_len} total_len={len(token_ids)}"
-        )
-
-        if gen_len > 0:
-            # Token-level view (tail only, to avoid flooding).
-            tail_n = max(1, int(log_finished_max_tokens))
-            tail_ids = gen_ids[-tail_n:]
-            try:
-                tail_toks = tokenizer.convert_ids_to_tokens(tail_ids)
-            except Exception:
-                tail_toks = tail_ids
-            logger.info(f"  gen_ids_tail  = {tail_ids}")
-            logger.info(f"  gen_toks_tail = {tail_toks}")
-
-            # Text-level view (truncated).
-            try:
-                gen_text = tokenizer.decode(gen_ids, skip_special_tokens=False)
-            except Exception:
-                gen_text = tokenizer.decode(gen_ids)
-            max_chars = max(0, int(log_finished_max_chars))
-            if max_chars and len(gen_text) > max_chars:
-                gen_text = gen_text[-max_chars:]
-            logger.info(f"  gen_text_tail = {gen_text!r}")
-
     outer = 0
     while True:
         if max_outer_iters is not None and outer >= int(max_outer_iters):
@@ -740,7 +457,6 @@ def run_scheduler_loop(bm, scheduler, model, meta_builder, tokenizer,
                 if (s.seq_len - s.cached_len) <= 0:
                     s.mark_prefill_done()
                     if s.reserved_decode <= 0:
-                        _maybe_log_finished(s, why="prefill_cached_no_decode")
                         scheduler.mark_finished(s)
                     else:
                         if s.pending_token is None:
@@ -800,7 +516,6 @@ def run_scheduler_loop(bm, scheduler, model, meta_builder, tokenizer,
         for s in decode_batch:
             # Stop condition by max_new_tokens budget.
             if s.seq_len >= s.max_len or s.reserved_decode <= 0:
-                _maybe_log_finished(s, why="budget_exhausted")
                 scheduler.mark_finished(s)
                 continue
 
@@ -845,7 +560,6 @@ def run_scheduler_loop(bm, scheduler, model, meta_builder, tokenizer,
                 if is_eos and s.reserved_decode > 0:
                     scheduler.reserved_total -= int(s.reserved_decode)
                     s.reserved_decode = 0
-                _maybe_log_finished(s, why=("eos" if is_eos else "max_len_or_budget"))
                 scheduler.mark_finished(s)
             else:
                 # Keep the sequence alive: carry the sampled token into pending_token,
@@ -989,8 +703,8 @@ if __name__ == "__main__":
     model_path = os.path.expanduser("~/huggingface/Llama-3.2-1B-Instruct/model.safetensors")
     tokenizer_path = os.path.expanduser("~/huggingface/Llama-3.2-1B-Instruct/")
     
-    from paged_kv.runner import ModelRunner
-    
+    from runner.runner import ModelRunner
+    from utils.load_llama_weights import load_weights_into_llama
     # Initialize runner
     runner = ModelRunner.from_pretrained(
         config=LLAMA32_CONFIG,
