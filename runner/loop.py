@@ -22,11 +22,6 @@ def run_scheduler_loop(
     decode_batch_size: int = 1024,
     max_outer_iters: int | None = None,
     log_every: int = 0,
-    log_finished: int = 0,
-    log_finished_max_tokens: int = 32,
-    log_finished_max_chars: int = 400,
-    verify_max_new_tokens: bool = True,
-    verify_raise: bool = False,
     logger=None,
 ):
     """A continuous scheduler worker loop.
@@ -51,7 +46,7 @@ def run_scheduler_loop(
         except Exception:
             logger = None
 
-    finished_logged = 0
+    
 
     outer = 0
     while True:

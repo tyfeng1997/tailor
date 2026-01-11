@@ -1,5 +1,5 @@
 [project]
-name = "mini-tailor"
+name = "tailor"
 version = "0.0.0"
 description = "Teaching-oriented minimal LLM inference experiment: paged KV cache + prefix cache + KV-bounded scheduler."
 readme = "README.md"
@@ -12,6 +12,7 @@ dependencies = [
   "torch",
   "transformers",
   "safetensors",
+  "sgl_kernel>=0.3.17.post1",
 ]
 
 [tool.uv]

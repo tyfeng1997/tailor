@@ -95,8 +95,6 @@ def run_offline_benchmark_random(
         top_p=None,
         stop_on_eos=False,
         log_every=0,
-        log_finished=0,
-        verify_max_new_tokens=False,
         use_prefix_cache=False,
         logger=logger,
     )
@@ -187,13 +185,10 @@ if __name__ == "__main__":
             top_p=None,
             stop_on_eos=False,
             log_every=0,
-            log_finished=2,
-            log_finished_max_tokens=64,
-            log_finished_max_chars=800,
-            verify_max_new_tokens=True,
-            verify_raise=False,
             use_prefix_cache=enable_prefix_cache,
             logger=log,
         )
+        #print decode tok.
+        print(runner.tokenizer.decode(seq.token_ids))
 
         log.info("==== Done ====")

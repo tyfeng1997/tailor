@@ -90,7 +90,7 @@ class ModelRunner:
     Usage example:
       runner = ModelRunner.from_pretrained(config, model_path, tokenizer_path)
       seq = runner.add_prompt_text("Hello world", max_new_tokens=50)
-      runner.run(run_scheduler_loop, num_decode_steps=50)
+            runner.run(run_scheduler_loop, num_decode_steps=50)
     """
 
     def __init__(

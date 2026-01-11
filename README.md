@@ -51,7 +51,7 @@ uv pip install -e .
 Runs two prompts end-to-end and prints the generated token/text tail for sanity checking.
 
 ```bash
-uv run llama3_2.py --mode demo
+uv run python llama3_2.py --mode demo
 ```
 
 ---
@@ -67,7 +67,7 @@ Key benchmark settings:
 - Per-request prompt length and `max_new_tokens` are randomly sampled
 
 ```bash
-uv run llama3_2.py --mode bench \
+uv run python llama3_2.py --mode bench \
   --num_seqs 256 \
   --max_input_len 1024 \
   --max_new_tokens 1024 \
