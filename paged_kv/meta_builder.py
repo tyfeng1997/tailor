@@ -5,12 +5,7 @@ from typing import Iterable, List, Literal, Sequence as TypingSequence
 
 import torch
 
-try:
-    # When imported as a package module: `python -m experiments.paged_kv.meta_builder`
-    from .block_manager import Sequence
-except ImportError:  # pragma: no cover
-    # When executed as a script: `python experiments/paged_kv/meta_builder.py`
-    from block_manager import Sequence  # type: ignore
+from .block_manager import Sequence
 
 
 Mode = Literal["prefill", "decode"]
@@ -199,55 +194,3 @@ def print_metadata(meta: PagedAttentionMetadata, *, color: bool = True, title: s
     print(f"  {red('out_loc')}: {list(meta.out_loc.shape)} {meta.out_loc.cpu().tolist()}")
     print(f"  {cyan('max_seqlen_q')}: {meta.max_seqlen_q}")
     print(f"  {cyan('max_seqlen_k')}: {meta.max_seqlen_k}")
-
-
-if __name__ == "__main__":
-    from block_manager import BlockManager
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    bm = BlockManager(num_blocks=100, device=device)
-    builder = PagedAttentionMetaBuilder()
-
-    # 1. Request A: "Hello world" (Ids: 10, 11)
-    seq_a = Sequence(token_ids=[10, 11], max_new_tokens=5, uid=1)
-    # Normal prefill
-    seq_a.allocate_for_prefill(bm) 
-    print(f"Seq A Blocks: {seq_a.block_ids}")
-    
-    # Simulate: Seq A finishes prefill
-    seq_a.mark_prefill_done()
-
-    # 2. Request B: "Hello world again" (Ids: 10, 11, 12)
-    # It reuses the "Hello world" prefix blocks
-    seq_b = Sequence(token_ids=[10, 11, 12], max_new_tokens=5, uid=2)
-    
-    prefix_blocks = seq_a.block_ids  # Reuse A's blocks
-    
-    # Allocate with reuse
-    new_blocks = seq_b.allocate_for_prefill(bm, match_block_ids=prefix_blocks)
-    print(f"Seq B Blocks: {seq_b.block_ids} (New: {new_blocks})")
-    
-    # At this point: seq_b.cached_len should be 2 (prefix length)
-    assert seq_b.cached_len == 2
-    assert seq_b.phase == "prefill"
-    meta = builder.build([seq_b], mode="prefill")
-    
-    print_metadata(meta, title="Prefix Cache Metadata")
-    
-    
-    # Key properties to verify:
-    # Q only computes the new suffix "again" (token 12) -> length 1
-    assert meta.max_seqlen_q == 1 
-    assert meta.cu_seqlens_q[-1] == 1
-    
-    # K includes the full "Hello world again" -> length 3
-    assert meta.max_seqlen_k == 3
-    assert meta.cu_seqlens_k_new[-1] == 3
-    
-    # Positions should be [2] because 0,1 are cached
-    assert meta.positions[0] == 2
-    
-    # Input ids only include the new token [12]
-    assert meta.input_ids_flat[0] == 12
-
-    print("Prefix cache metadata validation passed!")
-    

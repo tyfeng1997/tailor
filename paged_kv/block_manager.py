@@ -75,7 +75,7 @@ class Sequence:
         if self.block_ids.numel() != 0:
             raise RuntimeError("prefill blocks already allocated")
         match_len = 0
-        
+
         matched_blocks = torch.empty(0, dtype=torch.int32, device=bm.device)
 
         # 1. Handle Cache Hit (Prefix Reuse)
@@ -84,11 +84,10 @@ class Sequence:
             match_len = matched_blocks.numel()
             if match_len > self.prompt_len:
                  raise ValueError(f"Match length {match_len} > prompt length {self.prompt_len}")
-            
-              # CRITICAL: this Sequence is about to hold these blocks, so we must increment ref counts.
+
+            # CRITICAL: this Sequence is about to hold these blocks, so we must increment ref counts.
             bm.incr_ref(matched_blocks)
-        
-       
+
         # 2. Allocate new blocks for the remainder
         needed = self.prompt_len - match_len
         if needed > 0:
@@ -278,97 +277,3 @@ def build_page_table_from_sequence(seq: Sequence) -> torch.Tensor:
             f"block_ids length ({seq.block_ids.numel()}) != seq_len ({seq.seq_len})"
         )
     return seq.block_ids.view(1, -1).to(dtype=torch.int32)
-
-
-def test_reference_counting():
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"Testing on {device}...")
-    
-    # 1. Init BlockManager
-    total_blocks = 10
-    bm = BlockManager(num_blocks=total_blocks, device=device)
-    print(f"[Init] Free blocks: {bm.free_count} (Expected {total_blocks})")
-
-    # 2. Allocate Seq A (Prompt length = 3)
-    # ids: [1, 2, 3]
-    seq_a = Sequence(token_ids=[1, 2, 3], max_new_tokens=5, uid=1)
-    seq_a.allocate_for_prefill(bm)
-    
-    blocks_a = seq_a.block_ids
-    print(f"[Alloc A] Seq A blocks: {blocks_a.tolist()}")
-    print(f"[Alloc A] Free blocks: {bm.free_count} (Expected {total_blocks - 3})")
-    
-    # Check Ref Count: Should be 1
-    refs = bm.ref_counts[blocks_a]
-    print(f"[Alloc A] Ref counts for A's blocks: {refs.tolist()} (Expected all 1)")
-    assert torch.all(refs == 1)
-
-    # 3. Simulate Cache Registration (Radix Tree holds these blocks)
-    # Cache "owns" these blocks now too.
-    print("[Cache] Registering blocks to cache...")
-    bm.incr_ref(blocks_a)
-    
-    refs = bm.ref_counts[blocks_a]
-    print(f"[Cache] Ref counts after cache register: {refs.tolist()} (Expected all 2)")
-    assert torch.all(refs == 2)
-
-    # 4. Allocate Seq B with Reuse (Cache Hit)
-    # B uses same prefix [1, 2, 3] + new token [4]
-    seq_b = Sequence(token_ids=[1, 2, 3, 4], max_new_tokens=5, uid=2)
-    
-    # Manually simulate matching from cache
-    matched_prefix = blocks_a # From Cache lookup
-    
-    # allocate_for_prefill should call incr_ref on matched_prefix internally
-    new_blocks_b = seq_b.allocate_for_prefill(bm, match_block_ids=matched_prefix)
-    
-    print(f"[Alloc B] Seq B blocks: {seq_b.block_ids.tolist()}")
-    print(f"[Alloc B] New blocks for B: {new_blocks_b.tolist()}")
-    
-    # Check Ref Count for the shared prefix: Should be 3 (Seq A + Cache + Seq B)
-    refs_prefix = bm.ref_counts[matched_prefix]
-    print(f"[Alloc B] Ref counts for shared prefix: {refs_prefix.tolist()} (Expected all 3)")
-    assert torch.all(refs_prefix == 3)
-    
-    # Check Ref Count for B's unique part: Should be 1
-    refs_new = bm.ref_counts[new_blocks_b]
-    print(f"[Alloc B] Ref counts for B's new blocks: {refs_new.tolist()} (Expected all 1)")
-    assert torch.all(refs_new == 1)
-
-    # 5. Free Seq A
-    print("[Free A] Freeing Seq A...")
-    seq_a.free(bm)
-    
-    # Free count should NOT change because blocks are held by Cache and Seq B
-    print(f"[Free A] Free blocks: {bm.free_count} (Expected {total_blocks - 4})") # 3 shared + 1 unique occupied
-    
-    refs_prefix = bm.ref_counts[matched_prefix]
-    print(f"[Free A] Ref counts for shared prefix: {refs_prefix.tolist()} (Expected all 2: Cache + Seq B)")
-    assert torch.all(refs_prefix == 2)
-
-    # 6. Free Seq B
-    print("[Free B] Freeing Seq B...")
-    seq_b.free(bm)
-    
-    # Free count should increase by 1 (B's unique block), but shared blocks still held by Cache
-    print(f"[Free B] Free blocks: {bm.free_count} (Expected {total_blocks - 3})") # 3 shared occupied
-    
-    refs_prefix = bm.ref_counts[matched_prefix]
-    print(f"[Free B] Ref counts for shared prefix: {refs_prefix.tolist()} (Expected all 1: Cache only)")
-    assert torch.all(refs_prefix == 1)
-    
-    # 7. Simulate Cache Eviction
-    print("[Evict] Evicting blocks from cache...")
-    bm.free(matched_prefix) # Cache releases ownership
-    
-    print(f"[Evict] Final free blocks: {bm.free_count} (Expected {total_blocks})")
-    assert bm.free_count == total_blocks
-    
-    refs_prefix = bm.ref_counts[matched_prefix]
-    print(f"[Evict] Final ref counts: {refs_prefix.tolist()} (Expected all 0)")
-    assert torch.all(refs_prefix == 0)
-
-    print("\nSUCCESS: Reference Counting Logic Verified!")
-
-if __name__ == "__main__":
-    test_reference_counting()

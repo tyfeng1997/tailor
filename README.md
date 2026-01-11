@@ -9,8 +9,9 @@ This is a **teaching-oriented** minimal LLM inference experiment that demonstrat
 
 The core code lives in:
 
-- [experiments/llama3_2.py](experiments/llama3_2.py): minimal Llama3-style model + scheduler loop + demo/bench CLI
-- [experiments/paged_kv/](experiments/paged_kv/): block manager, scheduler, metadata builder, runner, radix cache
+- [llama3_2.py](llama3_2.py): minimal Llama3-style model + scheduler loop + demo/bench CLI
+- [paged_kv/](paged_kv/): block manager, metadata builder, paged-KV cache buffers
+- [runner/](runner/): scheduler + runner + radix prefix cache
 
 > If you are copying this into a new repo, rename this file to `README.md` at the new repo root.
 
@@ -27,6 +28,7 @@ The core code lives in:
 Model files:
 
 - By default, [experiments/llama3_2.py](experiments/llama3_2.py) expects:
+- By default, [llama3_2.py](llama3_2.py) expects:
   - `~/huggingface/Llama-3.2-1B-Instruct/model.safetensors`
   - `~/huggingface/Llama-3.2-1B-Instruct/` (tokenizer dir)
 
@@ -49,7 +51,7 @@ uv pip install -e .
 Runs two prompts end-to-end and prints the generated token/text tail for sanity checking.
 
 ```bash
-uv run experiments/llama3_2.py --mode demo
+uv run llama3_2.py --mode demo
 ```
 
 ---
@@ -65,7 +67,7 @@ Key benchmark settings:
 - Per-request prompt length and `max_new_tokens` are randomly sampled
 
 ```bash
-uv run experiments/llama3_2.py --mode bench \
+uv run llama3_2.py --mode bench \
   --num_seqs 256 \
   --max_input_len 1024 \
   --max_new_tokens 1024 \
@@ -91,9 +93,21 @@ uv run experiments/llama3_2.py --mode bench \
 
 The reference counting rules are implemented in [experiments/paged_kv/block_manager.py](experiments/paged_kv/block_manager.py).
 
+Runnable validations live in [tests/](tests/):
+
+- [tests/test_reference_counting.py](tests/test_reference_counting.py)
+- [tests/test_meta_builder_prefix_cache.py](tests/test_meta_builder_prefix_cache.py)
+
+Run them with `uv run`:
+
+```bash
+uv run python -m tests.test_reference_counting
+uv run python -m tests.test_meta_builder_prefix_cache
+```
+
 ### 3) Scheduler: admission control via reservation
 
-The scheduler (see [experiments/paged_kv/scheduler.py](experiments/paged_kv/scheduler.py)) maintains:
+The scheduler (see [runner/scheduler.py](runner/scheduler.py)) maintains:
 
 - `waiting`: not admitted (no blocks allocated)
 - `prefill_ready`: prompt blocks allocated; needs prefill forward
@@ -106,7 +120,7 @@ Admission control uses a reservation to prevent out-of-blocks mid-flight:
 
 ### 4) Worker loop: prefill → decode, continue-batching
 
-The loop in [experiments/llama3_2.py](experiments/llama3_2.py) repeatedly:
+The loop in [llama3_2.py](llama3_2.py) repeatedly:
 
 1. Admits new requests (`try_admit`, non-FIFO strategy)
 2. Runs **prefill** on a batch
